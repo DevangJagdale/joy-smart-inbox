@@ -22,7 +22,8 @@ COPY backend/requirements.txt .
 RUN pip install -r requirements.txt
 
 COPY backend/app ./app
-COPY --from=frontend /fe/dist ./static   # served by FastAPI at "/"
+# The built React bundle, served by FastAPI at "/".
+COPY --from=frontend /fe/dist ./static
 
 # Non-root — defense in depth for a service handling PHI.
 RUN useradd --create-home appuser
