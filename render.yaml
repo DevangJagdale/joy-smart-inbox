@@ -1,0 +1,19 @@
+# Render Blueprint — one click creates the service from this repo.
+# In Render: New + → Blueprint → connect this repo. It reads this file.
+services:
+  - type: web
+    name: joy-smart-inbox
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      # Runs with no API key (scripted agent). Flip to "false" after adding the
+      # key below to use the real Claude model.
+      - key: DEMO_MODE
+        value: "true"
+      - key: TRIAGE_MODEL
+        value: claude-haiku-4-5
+      # Set this in the Render dashboard (Environment tab) to go live — not in git.
+      - key: ANTHROPIC_API_KEY
+        sync: false
