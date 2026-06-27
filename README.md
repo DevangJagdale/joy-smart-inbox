@@ -139,6 +139,28 @@ DEMO_MODE=true uvicorn app.main:app --reload   # or set ANTHROPIC_API_KEY
 
 <br>
 
+## Deploy to Render
+
+The repo ships a single-service production image ([Dockerfile](joy-smart-inbox/Dockerfile))
+that builds the React app and serves it from the FastAPI process — **one URL, no
+CORS**. A [render.yaml](joy-smart-inbox/render.yaml) blueprint wires it up.
+
+1. **Push to GitHub** (Render deploys from a Git repo):
+   ```bash
+   cd joy-smart-inbox
+   gh repo create joy-smart-inbox --public --source=. --push   # or create on github.com and `git push`
+   ```
+2. **Create the service on Render** → New + → **Blueprint** → pick this repo.
+   Render reads `render.yaml` and builds the Docker image. It comes up in **demo
+   mode** (no key needed) at `https://joy-smart-inbox.onrender.com`.
+3. **Go live with the real model (optional):** in the service's **Environment**
+   tab, set `ANTHROPIC_API_KEY` and change `DEMO_MODE` to `false`, then redeploy.
+
+Notes: the free plan spins down on idle (first request after a nap takes ~50s).
+`GET /health` is the health check; `GET /docs` is the API explorer.
+
+<br>
+
 ## AI governance & guardrails
 
 An autonomous agent acting on patient data needs a control plane around it. Every
