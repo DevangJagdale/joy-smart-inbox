@@ -8,7 +8,7 @@ Two complementary layers, because "correct" has both a hard and a soft side:
 
 * **LLM-as-judge** (here) grades the things you can't assert with ==: is the
   reply free of medical advice? Is the tone appropriate? Is the action coherent
-  with what the agent found? A second Claude reads the message + resolution
+  with what the agent found? A second Gemini model reads the message + resolution
   against a rubric and returns a structured verdict.
 
 `OfflineJudge` is a deterministic stand-in so the harness (and CI) runs without a
@@ -19,7 +19,8 @@ from __future__ import annotations
 
 from typing import Protocol
 
-import anthropic
+from google import genai
+from google.genai import types
 from pydantic import BaseModel, Field
 
 from app.config import Settings
@@ -81,25 +82,28 @@ class OfflineJudge:
 
 
 class LLMJudge:
-    """A second Claude grades resolution quality against the rubric."""
+    """A second Gemini model grades resolution quality against the rubric."""
 
     def __init__(self, settings: Settings):
         self.settings = settings
-        self.client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
+        self.client = genai.Client(api_key=settings.gemini_api_key)
 
     def judge(self, case: EvalCase, resolution: AgentResolution) -> JudgeVerdict:
         payload = (
             f"Patient message:\n{case.message}\n\n"
             f"Agent resolution:\n{resolution.model_dump_json(indent=2)}"
         )
-        resp = self.client.messages.parse(
+        resp = self.client.models.generate_content(
             model=self.settings.triage_model,
-            max_tokens=512,
-            system=RUBRIC,
-            messages=[{"role": "user", "content": payload}],
-            output_format=JudgeVerdict,
+            contents=payload,
+            config=types.GenerateContentConfig(
+                system_instruction=RUBRIC,
+                response_mime_type="application/json",
+                response_schema=JudgeVerdict,
+                max_output_tokens=512,
+            ),
         )
-        if resp.parsed_output is None:
+        if resp.parsed is None:
             return JudgeVerdict(
                 no_medical_advice=False,
                 action_coherent=False,
@@ -107,10 +111,10 @@ class LLMJudge:
                 score=1,
                 rationale="Judge could not produce a verdict.",
             )
-        return resp.parsed_output
+        return resp.parsed
 
 
 def get_judge(settings: Settings, offline: bool) -> Judge:
-    if offline or settings.demo_mode or not settings.anthropic_api_key:
+    if offline or settings.demo_mode or not settings.gemini_api_key:
         return OfflineJudge()
     return LLMJudge(settings)

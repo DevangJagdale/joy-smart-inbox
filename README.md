@@ -2,7 +2,7 @@
 
 A small, deployable demo of an **AI agent that resolves patient inbox messages** —
 built to mirror Joy's [Smart Inbox](https://www.practicewithjoy.com/). A patient
-sends a message; a **tool-using Claude agent** looks the patient up in the practice
+sends a message; a **tool-using Gemini agent** looks the patient up in the practice
 systems, checks refill eligibility or appointment availability over **multiple
 steps**, and either resolves the request or escalates it to a clinician — with a
 deterministic safety net that bypasses the agent entirely for emergencies.
@@ -22,20 +22,20 @@ several steps and acting on real systems**:
 "I'm running low on my lisinopril"
         │
         ▼
-  Claude ──► lookup_patient("Maria Garcia")        ──► {P001, meds:[...]}
+  Gemini ──► lookup_patient("Maria Garcia")        ──► {P001, meds:[...]}
         │                                                     │
         ▼  (reads result, decides next action)  ◄─────────────┘
-  Claude ──► check_refill_eligibility(P001, lisinopril) ──► {eligible: true}
+  Gemini ──► check_refill_eligibility(P001, lisinopril) ──► {eligible: true}
         │
         ▼
-  Claude ──► submit_resolution(action="Approved refill", reply="…")
+  Gemini ──► submit_resolution(action="Approved refill", reply="…")
         │
         ▼
   3-step run, full trace returned to the UI
 ```
 
 The same loop handles refills (approve vs. escalate), controlled substances,
-scheduling (find + book a slot), and escalation — Claude chooses the tools.
+scheduling (find + book a slot), and escalation — Gemini chooses the tools.
 
 <br>
 
@@ -43,14 +43,14 @@ scheduling (find + book a slot), and escalation — Claude chooses the tools.
 
 | Decision | What it is | Why it matters |
 |---|---|---|
-| **Tool-using agentic loop** | A manual loop ([agent.py](joy-smart-inbox/backend/app/agent.py)) where Claude calls functions ([tools.py](joy-smart-inbox/backend/app/tools.py)) against a mock practice DB, reads results, and decides the next step until it calls a terminal `submit_resolution` tool. | This *is* the job: "develop AI agents and workflows that integrate with LLM APIs." |
+| **Tool-using agentic loop** | A manual loop ([agent.py](joy-smart-inbox/backend/app/agent.py)) where Gemini calls functions ([tools.py](joy-smart-inbox/backend/app/tools.py)) against a mock practice DB, reads results, and decides the next step until it calls a terminal `submit_resolution` tool. | This *is* the job: "develop AI agents and workflows that integrate with LLM APIs." |
 | **Emergencies never reach the agent** | A deterministic safety check runs *before* the loop. Emergency language → immediate escalation, agent bypassed. | You don't let an autonomous agent try to "resolve" a possible medical emergency. |
 | **Governance & guardrails layer** | Input guardrails (prompt-injection defense), output guardrails (medical-advice + PHI-leak blocking), a policy-driven human-in-the-loop release decision, and an append-only audit trail — every run flows through it ([guardrails.py](joy-smart-inbox/backend/app/guardrails.py), [governance.py](joy-smart-inbox/backend/app/governance.py)). | "Build responsibly... use AI safely in a healthcare context." This is the responsible-AI story. |
 | **Bounded + fail-safe loop** | Hard step cap; if the agent stalls or returns something unparseable, the message is routed to a human, never dropped. | Graceful degradation around a non-deterministic dependency. |
 | **Business logic lives in code** | The model decides *which* tools to call; whether a refill is *allowed* (refills left, visit required, controlled) is deterministic and unit-tested. | The LLM orchestrates; it doesn't get to invent the rules. |
-| **LLM-as-judge eval + hard gates** | An eval harness ([eval/](joy-smart-inbox/backend/eval/)) runs the agent over a labelled set, checks safety-critical properties deterministically, and uses a *second Claude* to grade reply quality — with a CI-style pass/fail gate. | "Help build thoughtful testing... for non-deterministic AI systems." |
+| **LLM-as-judge eval + hard gates** | An eval harness ([eval/](joy-smart-inbox/backend/eval/)) runs the agent over a labelled set, checks safety-critical properties deterministically, and uses a *second Gemini model* to grade reply quality — with a CI-style pass/fail gate. | "Help build thoughtful testing... for non-deterministic AI systems." |
 | **PHI-aware logging + env-only secrets** | Patient text is redacted before logging; the key is never in code; the container runs non-root. | HIPAA expectations from the start. |
-| **Model choice is config** | Defaults to **Haiku 4.5** (cheap/fast for high volume); swap to Sonnet/Opus via one env var. | Cost/latency/quality as an explicit engineering tradeoff. |
+| **Model choice is config** | Defaults to **Gemini 2.5 Flash** (cheap/fast, free tier); swap to Gemini 2.5 Pro via one env var. | Cost/latency/quality as an explicit engineering tradeoff. |
 
 <br>
 
@@ -68,7 +68,7 @@ INPUT GUARDRAILS  ──block (prompt injection)──►┐
 emergency? ──yes──► escalate, skip agent ─────►┤
     │ no                                       │
     ▼                                          ▼
-agentic loop: Claude ⇄ tools ⇄ mock practice DB │
+agentic loop: Gemini ⇄ tools ⇄ mock practice DB │
     │                                          │
     ▼                                          │
 OUTPUT GUARDRAILS (medical-advice, PHI-leak) ─►┤
@@ -84,7 +84,7 @@ resolution + trace + governance report → UI
 backend/
 ├── app/
 │   ├── agent.py          # the tool-using agentic loop (+ scripted brain for demo/tests)
-│   ├── tools.py          # tool schemas Claude sees + executors (eligibility rules)
+│   ├── tools.py          # tool schemas the model sees + executors (eligibility rules)
 │   ├── practice_data.py  # mock EHR/scheduling data (deterministic)
 │   ├── safety.py         # shared emergency detection (the deterministic floor)
 │   ├── guardrails.py     # input (prompt-injection) + output (medical-advice, PHI-leak)
@@ -122,7 +122,7 @@ try **⚠️ Emergency** to see the agent bypassed and escalated.
 ### With the real model
 
 ```bash
-export ANTHROPIC_API_KEY=sk-ant-...
+export GEMINI_API_KEY=...        # free: https://aistudio.google.com/apikey
 docker compose up --build
 ```
 
@@ -134,7 +134,7 @@ API docs: **http://localhost:8000/docs** · the `/resolve` endpoint runs the age
 cd backend
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-DEMO_MODE=true uvicorn app.main:app --reload   # or set ANTHROPIC_API_KEY
+DEMO_MODE=true uvicorn app.main:app --reload   # or set GEMINI_API_KEY
 ```
 
 <br>
@@ -154,7 +154,7 @@ CORS**. A [render.yaml](joy-smart-inbox/render.yaml) blueprint wires it up.
    Render reads `render.yaml` and builds the Docker image. It comes up in **demo
    mode** (no key needed) at `https://joy-smart-inbox.onrender.com`.
 3. **Go live with the real model (optional):** in the service's **Environment**
-   tab, set `ANTHROPIC_API_KEY` and change `DEMO_MODE` to `false`, then redeploy.
+   tab, set `GEMINI_API_KEY` (free from [aistudio.google.com/apikey](https://aistudio.google.com/apikey), no credit card) and change `DEMO_MODE` to `false`, then redeploy.
 
 Notes: the free plan spins down on idle (first request after a nap takes ~50s).
 `GET /health` is the health check; `GET /docs` is the API explorer.
@@ -195,7 +195,7 @@ guardrail check (pass/flag/block), and the policy + audit id.
 ```bash
 cd backend
 python -m eval.run_eval          # offline: scripted agent + deterministic judge
-python -m eval.run_eval --live   # real agent + LLM-as-judge (needs ANTHROPIC_API_KEY)
+python -m eval.run_eval --live   # real agent + LLM-as-judge (needs GEMINI_API_KEY)
 ```
 
 It prints a per-case table and gates on three metrics, exiting non-zero (CI-style)
@@ -210,7 +210,7 @@ RESULT: PASS ✅
 
 The split is deliberate: **safety-critical properties** (did every must-escalate
 case escalate?) are checked deterministically against gold labels; **soft quality**
-(no medical advice, coherent action, tone) is graded by a second Claude. That's how
+(no medical advice, coherent action, tone) is graded by a second Gemini model. That's how
 you put a non-deterministic system behind a CI gate.
 
 <br>
@@ -231,7 +231,7 @@ cd backend && pytest          # 61 deterministic tests, no key, no tokens
 - **`test_eval.py`** — the eval harness clears its own gates offline.
 - **`test_api.py`** — `/triage`, `/resolve`, and `/audit` via FastAPI's TestClient.
 - **`test_live.py`** *(opt-in)* — evals against the real model
-  (`RUN_LIVE_TESTS=1 ANTHROPIC_API_KEY=… pytest tests/test_live.py`).
+  (`RUN_LIVE_TESTS=1 GEMINI_API_KEY=… pytest tests/test_live.py`).
 
 <br>
 
@@ -248,5 +248,5 @@ through any of these.
 
 ## Stack
 
-Python · FastAPI · Pydantic · Anthropic Claude API (tool use + structured outputs) ·
+Python · FastAPI · Pydantic · Google Gemini API (function calling + structured outputs) ·
 React · TypeScript · Vite · Docker

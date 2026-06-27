@@ -1,6 +1,6 @@
 """Pydantic schemas — the contract between the LLM, the API, and the UI.
 
-The triage schema is the single source of truth. We hand it to Claude as a
+The triage schema is the single source of truth. We hand it to Gemini as a
 structured-output format (so the model is *constrained* to return valid JSON),
 and FastAPI uses the same models to validate requests and document responses.
 """

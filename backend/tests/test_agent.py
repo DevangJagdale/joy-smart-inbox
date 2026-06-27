@@ -68,7 +68,7 @@ def test_runaway_loop_fails_safe_to_human():
         def __init__(self):
             self.messages = self._M()
 
-    runner = AgentRunner(Settings(anthropic_api_key="k"), client=_NeverFinishes())
+    runner = AgentRunner(Settings(gemini_api_key="k"), client=_NeverFinishes())
     run = runner.run("benign question with no resolution")
     assert run.resolution.requires_clinician_review is True
     assert run.resolution.urgency.value == "urgent"

@@ -86,4 +86,4 @@ def test_audit_log_is_capped():
 
 def test_settings_smoke():
     # Sanity: governance toggles don't break settings construction.
-    assert Settings(anthropic_api_key="x").triage_model
+    assert Settings(gemini_api_key="x").triage_model

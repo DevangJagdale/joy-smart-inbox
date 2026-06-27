@@ -9,11 +9,12 @@ services:
     healthCheckPath: /health
     envVars:
       # Runs with no API key (scripted agent). Flip to "false" after adding the
-      # key below to use the real Claude model.
+      # key below to use the real Gemini model.
       - key: DEMO_MODE
         value: "true"
       - key: TRIAGE_MODEL
-        value: claude-haiku-4-5
+        value: gemini-2.5-flash
       # Set this in the Render dashboard (Environment tab) to go live — not in git.
-      - key: ANTHROPIC_API_KEY
+      # Free key from https://aistudio.google.com/apikey
+      - key: GEMINI_API_KEY
         sync: false

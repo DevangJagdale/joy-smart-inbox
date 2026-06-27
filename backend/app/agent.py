@@ -1,6 +1,6 @@
 """The tool-using triage agent.
 
-This is the real agentic loop: Claude is given a patient message and a set of
+This is the real agentic loop: Gemini is given a patient message and a set of
 tools, and it decides — over multiple turns — which tools to call, reads the
 results, and keeps going until it calls `submit_resolution` to finish. We run the
 loop manually (rather than using a helper) so we can trace every step, cap the
@@ -16,9 +16,12 @@ Two safety properties are baked in:
    loops, and if the agent stops without resolving (or returns something
    unparseable) the message is routed to a human rather than dropped.
 
-`ScriptedClient` is a deterministic stand-in for Claude used in demo mode / tests:
-it speaks the same tool-use protocol, so the *exact same loop* runs whether the
-"brain" is Claude or the script. That's why the multi-step demo works with no key.
+The loop is written against a small normalized brain interface
+(`.messages.create(...) -> _Resp` of `_Block`s). `GeminiBrain` adapts the Google
+GenAI SDK to it; `ScriptedClient` is a deterministic stand-in used in demo mode /
+tests. Because both speak the same normalized protocol, the *exact same loop* runs
+whether the brain is Gemini or the script — that's why the multi-step demo works
+with no key, and why the model layer is swappable.
 """
 
 from __future__ import annotations
@@ -28,7 +31,8 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any
 
-import anthropic
+from google import genai
+from google.genai import types
 
 from . import practice_data as db
 from .config import Settings
@@ -69,7 +73,7 @@ Rules:
 - The reply_to_patient should be warm, concise, and free of medical advice."""
 
 
-# --- response-shape shims so one loop works for both Claude and the script ----
+# --- normalized response shape so one loop works for any brain ----------------
 
 
 @dataclass
@@ -87,7 +91,7 @@ class _Resp:
     stop_reason: str = "tool_use"
 
 
-# --- the deterministic stand-in for Claude (demo mode / tests) ----------------
+# --- the deterministic stand-in brain (demo mode / tests) ---------------------
 
 
 def _all_med_names() -> set[str]:
@@ -227,7 +231,8 @@ class _ScriptedMessages:
 
 
 class ScriptedClient:
-    """Quacks like anthropic.Anthropic for the one method our loop uses."""
+    """Implements the normalized brain interface (`.messages.create`) with a
+    deterministic, rule-based policy. Used in demo mode and tests."""
 
     def __init__(self) -> None:
         self.messages = _ScriptedMessages()
@@ -253,6 +258,131 @@ def _replay(messages: list[dict[str, Any]]) -> tuple[set[str], dict[str, Any]]:
     return set(name_by_id.values()), results
 
 
+# --- the Gemini brain: adapts the Google GenAI SDK to our normalized loop ------
+
+
+def _to_gemini_contents(messages: list[dict[str, Any]]) -> list[types.Content]:
+    """Translate our internal block-style message dicts into Gemini Contents.
+
+    Gemini matches a tool result to its call by *name*, so we first map each
+    tool_use id → name from the assistant turns, then attach function responses.
+    """
+    name_by_id: dict[str, str] = {}
+    for m in messages:
+        if m["role"] == "assistant" and isinstance(m["content"], list):
+            for b in m["content"]:
+                if b.get("type") == "tool_use":
+                    name_by_id[b["id"]] = b["name"]
+
+    contents: list[types.Content] = []
+    for m in messages:
+        role, content = m["role"], m["content"]
+        if role == "user":
+            if isinstance(content, str):
+                contents.append(types.Content(role="user", parts=[types.Part(text=content)]))
+                continue
+            parts: list[types.Part] = []
+            for b in content:
+                if b.get("type") == "tool_result":
+                    raw = b["content"]
+                    data = json.loads(raw) if isinstance(raw, str) else raw
+                    parts.append(
+                        types.Part.from_function_response(
+                            name=name_by_id.get(b["tool_use_id"], "tool"),
+                            response={"result": data},
+                        )
+                    )
+                elif b.get("type") == "text":
+                    parts.append(types.Part(text=b["text"]))
+            contents.append(types.Content(role="user", parts=parts))
+        else:  # assistant turn
+            parts = []
+            for b in content:
+                if b.get("type") == "text":
+                    parts.append(types.Part(text=b["text"]))
+                elif b.get("type") == "tool_use":
+                    parts.append(
+                        types.Part(function_call=types.FunctionCall(name=b["name"], args=b["input"]))
+                    )
+            contents.append(types.Content(role="model", parts=parts))
+    return contents
+
+
+def _to_normalized_resp(resp: Any) -> _Resp:
+    """Translate a Gemini response into our normalized block list."""
+    blocks: list[_Block] = []
+    candidates = getattr(resp, "candidates", None) or []
+    parts = []
+    if candidates and candidates[0].content and candidates[0].content.parts:
+        parts = candidates[0].content.parts
+    call_idx = 0
+    for p in parts:
+        text = getattr(p, "text", None)
+        if text:
+            blocks.append(_Block(type="text", text=text))
+        fc = getattr(p, "function_call", None)
+        if fc is not None:
+            call_idx += 1
+            blocks.append(
+                _Block(
+                    type="tool_use",
+                    id=f"call_{fc.name}_{call_idx}",
+                    name=fc.name,
+                    input=dict(fc.args) if fc.args else {},
+                )
+            )
+    return _Resp(content=blocks)
+
+
+class _GeminiMessages:
+    def __init__(self, client: genai.Client, model: str):
+        self._client = client
+        self._model = model
+
+    def create(
+        self,
+        *,
+        system: str,
+        tools: list[dict[str, Any]],
+        messages: list[dict[str, Any]],
+        max_tokens: int = 1024,
+        **_: Any,
+    ) -> _Resp:
+        gemini_tools = [
+            types.Tool(
+                function_declarations=[
+                    types.FunctionDeclaration(
+                        name=t["name"],
+                        description=t["description"],
+                        parameters_json_schema=t["input_schema"],
+                    )
+                    for t in tools
+                ]
+            )
+        ]
+        config = types.GenerateContentConfig(
+            system_instruction=system,
+            tools=gemini_tools,
+            temperature=0,
+            max_output_tokens=max_tokens,
+            # We drive the loop ourselves, so disable the SDK's auto tool calling.
+            automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+        )
+        resp = self._client.models.generate_content(
+            model=self._model,
+            contents=_to_gemini_contents(messages),
+            config=config,
+        )
+        return _to_normalized_resp(resp)
+
+
+class GeminiBrain:
+    """Adapts the Google GenAI SDK to the normalized `.messages.create` interface."""
+
+    def __init__(self, api_key: str, model: str) -> None:
+        self.messages = _GeminiMessages(genai.Client(api_key=api_key), model)
+
+
 # --- the agent runner ---------------------------------------------------------
 
 
@@ -266,14 +396,14 @@ class AgentRunner:
         self.settings = settings
         if client is not None:
             self.client = client
-        elif settings.demo_mode or not settings.anthropic_api_key:
+        elif settings.demo_mode or not settings.gemini_api_key:
             self.client = ScriptedClient()
         else:
-            self.client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
+            self.client = GeminiBrain(api_key=settings.gemini_api_key, model=settings.triage_model)
 
     @property
     def is_demo(self) -> bool:
-        return not isinstance(self.client, anthropic.Anthropic)
+        return isinstance(self.client, ScriptedClient)
 
     @property
     def model_label(self) -> str:

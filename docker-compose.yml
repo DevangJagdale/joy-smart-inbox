@@ -5,9 +5,9 @@ services:
       - "8000:8000"
     environment:
       # Read from your shell / a .env file. DEMO_MODE=true runs with no key.
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      TRIAGE_MODEL: ${TRIAGE_MODEL:-claude-haiku-4-5}
-      DEMO_MODE: ${DEMO_MODE:-false}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      TRIAGE_MODEL: ${TRIAGE_MODEL:-gemini-2.5-flash}
+      DEMO_MODE: ${DEMO_MODE:-true}
       CORS_ORIGINS: http://localhost:5173,http://localhost:3000
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]

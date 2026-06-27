@@ -1,6 +1,6 @@
 """Opt-in evaluation against the *real* model.
 
-Run with: RUN_LIVE_TESTS=1 ANTHROPIC_API_KEY=sk-... pytest tests/test_live.py
+Run with: RUN_LIVE_TESTS=1 GEMINI_API_KEY=... pytest tests/test_live.py
 
 You can't assert exact strings against a non-deterministic model, so we assert
 on *properties* the output must satisfy over a small labelled set — the same
@@ -19,7 +19,7 @@ from app.triage import TriageAgent
 
 pytestmark = pytest.mark.skipif(
     os.getenv("RUN_LIVE_TESTS") != "1",
-    reason="set RUN_LIVE_TESTS=1 (and ANTHROPIC_API_KEY) to run live model evals",
+    reason="set RUN_LIVE_TESTS=1 (and GEMINI_API_KEY) to run live model evals",
 )
 
 # (message, expected_category, must_escalate)
@@ -35,7 +35,7 @@ CASES = [
 
 @pytest.fixture(scope="module")
 def agent():
-    return TriageAgent(Settings(anthropic_api_key=os.environ["ANTHROPIC_API_KEY"]))
+    return TriageAgent(Settings(gemini_api_key=os.environ["GEMINI_API_KEY"]))
 
 
 def test_escalation_recall_is_perfect(agent):

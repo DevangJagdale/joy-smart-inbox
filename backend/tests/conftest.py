@@ -15,28 +15,29 @@ from app.models import TriageResult
 
 
 @dataclass
-class _FakeParsed:
-    parsed_output: TriageResult | None
-    stop_reason: str = "end_turn"
+class _FakeResponse:
+    """Mimics a google-genai response object: `.parsed` holds the typed output."""
+
+    parsed: TriageResult | None
 
 
-class FakeMessages:
+class _FakeModels:
     def __init__(self, result: TriageResult | None):
         self._result = result
         self.calls: list[dict] = []
 
-    def parse(self, **kwargs):
+    def generate_content(self, **kwargs):
         self.calls.append(kwargs)
-        return _FakeParsed(parsed_output=self._result)
+        return _FakeResponse(parsed=self._result)
 
 
 class FakeClient:
-    """Stands in for anthropic.Anthropic with a canned, deterministic response."""
+    """Stands in for genai.Client with a canned, deterministic response."""
 
     def __init__(self, result: TriageResult | None):
-        self.messages = FakeMessages(result)
+        self.models = _FakeModels(result)
 
 
 @pytest.fixture
 def settings() -> Settings:
-    return Settings(anthropic_api_key="test-key", triage_model="claude-haiku-4-5")
+    return Settings(gemini_api_key="test-key", triage_model="gemini-2.5-flash")

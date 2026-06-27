@@ -6,9 +6,9 @@ licensed clinician must look before anything goes back to the patient.
 
 Two ideas worth calling out for the reviewer:
 
-1. **Structured output.** We constrain Claude to the `TriageResult` schema with
-   `messages.parse(...)`, so the model can't return malformed JSON. The same
-   Pydantic model validates it again on our side.
+1. **Structured output.** We constrain Gemini to the `TriageResult` schema with
+   `response_schema`, so the model returns JSON that parses straight into the
+   Pydantic model — which validates it again on our side.
 
 2. **A deterministic safety net.** LLM output is non-deterministic and "correct"
    isn't always black and white — but patient safety can't depend on the model
@@ -21,8 +21,10 @@ Two ideas worth calling out for the reviewer:
 from __future__ import annotations
 
 import logging
+from typing import Any
 
-import anthropic
+from google import genai
+from google.genai import types
 
 from .config import Settings
 from .models import Category, TriageResult, Urgency
@@ -98,16 +100,16 @@ def _demo_result(message: str) -> TriageResult:
 
 
 class TriageAgent:
-    """Wraps the Anthropic client. Injected so tests can pass a fake."""
+    """Wraps the Gemini client. Injected so tests can pass a fake."""
 
-    def __init__(self, settings: Settings, client: anthropic.Anthropic | None = None):
+    def __init__(self, settings: Settings, client: Any | None = None):
         self.settings = settings
         if client is not None:
             self.client = client
-        elif settings.demo_mode or not settings.anthropic_api_key:
+        elif settings.demo_mode or not settings.gemini_api_key:
             self.client = None
         else:
-            self.client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
+            self.client = genai.Client(api_key=settings.gemini_api_key)
 
     @property
     def is_demo(self) -> bool:
@@ -129,18 +131,21 @@ class TriageAgent:
 
     def _call_model(self, message: str, patient_name: str | None) -> TriageResult:
         name_line = f"\nPatient name (for the reply only): {patient_name}" if patient_name else ""
-        response = self.client.messages.parse(
+        response = self.client.models.generate_content(
             model=self.settings.triage_model,
-            max_tokens=1024,
-            system=SYSTEM_PROMPT,
-            messages=[{"role": "user", "content": f"Patient message:\n{message}{name_line}"}],
-            output_format=TriageResult,
+            contents=f"Patient message:\n{message}{name_line}",
+            config=types.GenerateContentConfig(
+                system_instruction=SYSTEM_PROMPT,
+                response_mime_type="application/json",
+                response_schema=TriageResult,
+                max_output_tokens=1024,
+            ),
         )
-        parsed = response.parsed_output
+        parsed = response.parsed
         if parsed is None:
             # The model refused or output couldn't be parsed — fail safe by
             # routing to a human rather than guessing.
-            logger.error("triage parse failed (stop_reason=%s)", response.stop_reason)
+            logger.error("triage parse failed; routing to human")
             return TriageResult(
                 category=Category.other,
                 urgency=Urgency.urgent,

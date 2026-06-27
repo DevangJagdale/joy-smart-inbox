@@ -1,6 +1,6 @@
 """The agent's tool surface.
 
-`TOOL_SCHEMAS` is what we hand to Claude (the function-calling definitions).
+`TOOL_SCHEMAS` is what we hand to the model (the function-calling definitions).
 `execute_tool` is the dispatcher that actually runs a tool against the mock
 practice data and returns a JSON-serializable result that gets fed back to the
 model on the next turn of the agentic loop.
