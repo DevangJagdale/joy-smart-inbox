@@ -1,5 +1,7 @@
 # Joy · Smart Inbox
 
+https://joy-smart-inbox.onrender.com
+
 A small, deployable demo of an **AI agent that resolves patient inbox messages**.
 A patient sends a message; a **tool-using Gemini agent** looks the patient up in the practice
 systems, checks refill eligibility or appointment availability over **multiple
